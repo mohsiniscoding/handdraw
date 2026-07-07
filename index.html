@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HandDraw — draw in the air with your hand</title>
+  <meta name="description" content="Draw on a TV in mid-air with your hand. Webcam hand-tracking with MediaPipe + Three.js — point to draw, make a fist to erase." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="HandDraw × mohsin.io" />
+  <meta property="og:description" content="Draw on a TV in mid-air with your hand — point to draw, fist to erase." />
+  <meta property="og:url" content="https://experiments.mohsin.io/handdraw/" />
+  <meta property="og:image" content="https://experiments.mohsin.io/handdraw/assets/og.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="HandDraw × mohsin.io" />
+  <meta name="twitter:description" content="Draw on a TV in mid-air with your hand — point to draw, fist to erase." />
+  <meta name="twitter:image" content="https://experiments.mohsin.io/handdraw/assets/og.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --tvw: min(80vw, calc(80vh * 16 / 9));   /* TV width, 16:9, ≤80% */
+      --sp-gap: 3vw;                            /* gap between TV and speakers */
+      --sp-w: clamp(44px, 4.4vw, 74px);        /* speaker width */
+      --ui: 'Inter', system-ui, -apple-system, sans-serif;
+      --display: 'Space Grotesk', 'Inter', sans-serif;
+    }
+
+    body {
+      height: 100vh;
+      overflow: hidden;
+      font-family: var(--ui);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        /* floor */
+        linear-gradient(to bottom, rgba(0,0,0,0) 78%, rgba(120,108,96,0.10) 78.2%, rgba(150,138,124,0.30) 100%),
+        /* warm ceiling light wash */
+        radial-gradient(70% 46% at 50% -6%, rgba(255,243,222,0.85), rgba(255,243,222,0) 60%),
+        /* soft light pool behind the TV */
+        radial-gradient(45% 38% at 50% 42%, rgba(255,250,240,0.9), rgba(255,250,240,0) 70%),
+        /* base wall */
+        radial-gradient(130% 120% at 50% 35%, #f3f1ec 45%, #e3dfd7 100%);
+    }
+
+    /* fine plaster grain on the wall */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-size: 180px 180px;
+      opacity: 0.05;
+      mix-blend-mode: multiply;
+    }
+
+    video { display: none; }
+
+    /* ── TV mounted on the wall ── */
+    #tv {
+      width: var(--tvw);
+      aspect-ratio: 16 / 9;
+      background: #0c0c0e;
+      border-radius: 14px;
+      padding: 1.6%;
+      box-shadow:
+        0 2px 4px rgba(0,0,0,0.18),
+        0 30px 60px rgba(0,0,0,0.28),
+        inset 0 0 0 1px rgba(255,255,255,0.04);
+      position: relative;
+      z-index: 1;
+    }
+
+    #screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      border-radius: 5px;
+      overflow: hidden;
+      box-shadow: inset 0 0 40px rgba(0,0,0,0.9);
+    }
+
+    #screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #ink     { z-index: 1; }
+    #overlay { z-index: 2; }
+
+    /* power LED on the bezel */
+    #tv::after {
+      content: '';
+      position: absolute;
+      bottom: 0.7%; right: 3.5%;
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #2ec27e; box-shadow: 0 0 6px rgba(46,194,126,0.8);
+    }
+
+    /* LG wordmark, centered on the bezel chin */
+    .lg {
+      position: absolute;
+      bottom: 0.3%; left: 50%; transform: translateX(-50%);
+      color: rgba(255,255,255,0.5);
+      font-family: Arial, Helvetica, sans-serif;
+      font-weight: 700;
+      font-size: clamp(9px, 1.05vw, 13px);
+      letter-spacing: 0.14em;
+      user-select: none;
+    }
+
+    /* ── Floor-standing tower speakers flanking the TV ── */
+    .speaker {
+      position: fixed;
+      bottom: 7vh;
+      width: var(--sp-w);
+      height: clamp(210px, 44vh, 500px);
+      z-index: 1;
+      border-radius: 7px;
+      background:
+        linear-gradient(100deg, #141417 0%, #26262b 28%, #1a1a1e 55%, #0f0f12 100%);
+      box-shadow:
+        inset 0 0 0 1px rgba(255,255,255,0.05),
+        0 24px 40px rgba(0,0,0,0.30);
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+      gap: 7%;
+      padding: 12% 0;
+    }
+    /* anchored a fixed gap outside each TV edge */
+    .speaker--l { right: calc(50% + var(--tvw) / 2 + var(--sp-gap)); left: auto; }
+    .speaker--r { left:  calc(50% + var(--tvw) / 2 + var(--sp-gap)); right: auto; }
+    .speaker::after {  /* floor shadow */
+      content: '';
+      position: absolute; bottom: -2.6vh; left: 50%; transform: translateX(-50%);
+      width: 140%; height: 2.6vh;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0.28), rgba(0,0,0,0) 70%);
+    }
+    .cone {
+      border-radius: 50%; aspect-ratio: 1;
+      background: radial-gradient(circle at 38% 32%, #45454a 0%, #1a1a1e 55%, #0a0a0c 100%);
+      box-shadow: inset 0 0 7px rgba(0,0,0,0.85), 0 1px 1px rgba(255,255,255,0.06);
+    }
+    .cone--tweeter { width: 26%; }
+    .cone--mid     { width: 44%; }
+    .cone--woofer  { width: 66%; margin-top: 4%; }
+
+    /* ── Ginger cat hanging over the top-right edge of the TV ──
+       Sizes/positions are % of the TV, so the cat scales WITH the LED.
+       TWEAK HERE:  right %     = horizontal position (smaller = more right)
+                    width %     = cat size (relative to TV width)
+                    translateY  = vertical position (less negative = lower) */
+    .cat {
+      position: absolute;
+      top: 4.9%; right: 4.5%;
+      width: 28.5%; height: auto;
+      transform: translateY(-70%);
+      z-index: 2;
+      pointer-events: none;
+      filter: drop-shadow(0 9px 8px rgba(0,0,0,0.22));
+    }
+
+    /* ── 3D hand overlay — covers the whole viewport, never blocks input ── */
+    #hand {
+      position: fixed; inset: 0;
+      width: 100vw; height: 100vh;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    #title {
+      position: fixed; top: 20px; left: 24px; z-index: 10;
+      display: flex; align-items: center; gap: 8px;
+      pointer-events: auto;
+    }
+    #title .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 38px; padding: 0 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(0,0,0,0.10);
+      background: rgba(255,255,255,0.92);
+      box-shadow: 0 2px 10px rgba(0,0,0,0.10);
+      backdrop-filter: blur(6px);
+      font-family: var(--display);
+      text-decoration: none;
+    }
+    #title a.back {
+      gap: 6px; padding: 0 14px;
+      font-size: 12.5px; font-weight: 600; letter-spacing: 0.01em;
+      color: rgba(0,0,0,0.55);
+      transition: color .14s, transform .14s, box-shadow .14s;
+    }
+    #title a.back svg { width: 13px; height: 13px; transition: transform .14s; }
+    #title a.back:hover {
+      color: #000;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.14);
+    }
+    #title a.back:hover svg { transform: translateX(-2px); }
+    #title .brand {
+      font-weight: 700; font-size: 14.5px; letter-spacing: -0.01em;
+      color: rgba(0,0,0,0.85); text-decoration: none;
+      transition: color .12s;
+    }
+    #title .brand:hover { color: #000; }
+    #title .brand .hl { color: #ee6a2b; }        /* the H and D */
+    #title .x { color: rgba(0,0,0,0.28); font-size: 12px; }
+    #title a.site {
+      font-family: var(--display);
+      font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em;
+      color: rgba(0,0,0,0.5); text-decoration: none;
+      transition: color .12s;
+    }
+    #title a.site:hover { color: #000; }
+    #title a.site .io { color: #ee6a2b; }
+
+    #hint {
+      position: fixed; top: 22px; right: 26px; z-index: 10;
+      color: rgba(0,0,0,0.4);
+      font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+      text-align: right; line-height: 1.9;
+    }
+    #hint b { color: rgba(0,0,0,0.62); font-weight: normal; }
+
+    #status {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 10;
+      color: rgba(0,0,0,0.4);
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    }
+
+    /* ── Tool buttons (top-right) ── */
+    #tools {
+      position: fixed; top: 20px; right: 24px; z-index: 14;
+      display: flex; gap: 10px; pointer-events: auto;
+    }
+    .tool-btn {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 1px solid rgba(0,0,0,0.10);
+      background: rgba(255,255,255,0.92);
+      box-shadow: 0 2px 10px rgba(0,0,0,0.10);
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; color: #2a2a2e; text-decoration: none;
+      backdrop-filter: blur(6px);
+      transition: transform .14s ease, background .14s, color .14s, box-shadow .14s;
+    }
+    .tool-btn:hover { background: #fff; transform: translateY(-1px); }
+    .tool-btn.active { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+    .tool-btn svg { width: 18px; height: 18px; }
+
+    /* ── Dropdown panels ── */
+    .panel {
+      position: fixed; top: 72px; right: 24px; z-index: 14;
+      width: 312px;
+      background: rgba(255,255,255,0.99);
+      border: 1px solid rgba(0,0,0,0.06);
+      border-radius: 16px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.16), 0 2px 6px rgba(0,0,0,0.05);
+      color: #1b1b1f; pointer-events: auto; overflow: hidden;
+      transform-origin: top right;
+      animation: panel-in .16s cubic-bezier(.2,.8,.2,1);
+    }
+    @keyframes panel-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
+    .panel.hidden { display: none; }
+
+    .panel-head {
+      display: flex; align-items: center; gap: 11px;
+      padding: 15px 18px;
+      border-bottom: 1px solid rgba(0,0,0,0.06);
+    }
+    .panel-head .ph-icon {
+      width: 30px; height: 30px; border-radius: 9px; flex: none;
+      display: flex; align-items: center; justify-content: center;
+      background: #1b1b1f; color: #fff;
+    }
+    .panel-head .ph-icon svg { width: 16px; height: 16px; }
+    .panel-head h3 {
+      font-family: var(--display); font-weight: 600;
+      font-size: 14px; letter-spacing: 0.01em; color: #1b1b1f;
+    }
+    .panel-body { padding: 6px 18px 18px; }
+
+    .section-label {
+      font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
+      color: rgba(0,0,0,0.35); font-weight: 600;
+      margin: 16px 0 11px;
+    }
+    .section-label:first-child { margin-top: 12px; }
+
+    .chip {
+      flex: none; width: 32px; height: 32px; border-radius: 9px;
+      background: #f3f2ee; color: #2a2a2e;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .chip svg { width: 16px; height: 16px; }
+
+    /* how-to step */
+    .item { display: flex; align-items: flex-start; gap: 12px; }
+    .item + .item { margin-top: 13px; }
+    .item .txt { flex: 1; min-width: 0; padding-top: 1px; }
+    .item .t { font-size: 12.5px; font-weight: 600; color: #1b1b1f; line-height: 1.3; }
+    .item .t .accent { color: #ee6a2b; }
+    .item .d { font-size: 11.5px; color: rgba(0,0,0,0.52); line-height: 1.5; margin-top: 3px; }
+
+    /* settings control */
+    .ctrl + .ctrl, .ctrl + .section-label { margin-top: 4px; }
+    .ctrl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .ctrl-head .lbl { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; color: #1b1b1f; }
+    .ctrl-head .lbl .chip { width: 28px; height: 28px; border-radius: 8px; }
+    .ctrl-head .lbl .chip svg { width: 15px; height: 15px; }
+    .badge {
+      font-size: 11px; font-weight: 600; color: #555;
+      background: #f3f2ee; border-radius: 7px; padding: 3px 9px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .panel input[type=range] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 4px; border-radius: 3px;
+      background: rgba(0,0,0,0.12); cursor: pointer;
+    }
+    .panel input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 16px; height: 16px; border-radius: 50%; background: #1b1b1f;
+      border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.25); cursor: pointer;
+    }
+    .panel input[type=range]::-moz-range-thumb {
+      width: 16px; height: 16px; border-radius: 50%; background: #1b1b1f;
+      border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.25); cursor: pointer;
+    }
+
+    /* tip callout */
+    .tip {
+      display: flex; gap: 11px; align-items: flex-start;
+      margin-top: 18px; padding: 12px;
+      background: #fbf4e9; border: 1px solid #f1e3c8; border-radius: 11px;
+    }
+    .tip .chip { background: #f3e3c6; color: #9a6b16; }
+    .tip .tip-text { font-size: 11.5px; line-height: 1.5; color: #7a5a1e; }
+    .tip .tip-text b { font-weight: 700; color: #5f4612; }
+
+    /* audio row */
+    .audio-row { display: flex; align-items: center; gap: 12px; }
+    .audio-row .meta { flex: 1; min-width: 0; }
+    .audio-row .meta .t { font-size: 12.5px; font-weight: 600; color: #1b1b1f; }
+    .audio-row .meta .d { font-size: 11px; color: rgba(0,0,0,0.5); margin-top: 2px; }
+    .sound-btn {
+      flex: none; width: 38px; height: 38px; border-radius: 50%; padding: 0;
+      border: 1px solid #1b1b1f; background: #1b1b1f; color: #fff;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+      transition: background .14s, color .14s, transform .14s;
+    }
+    .sound-btn:hover { transform: translateY(-1px); }
+    .sound-btn.off { background: #fff; color: #1b1b1f; }
+    .sound-btn svg { width: 15px; height: 15px; }
+
+    /* hidden YouTube audio host */
+    #yt { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; z-index: -1; }
+
+    /* ── Onboarding ── */
+    #onboard {
+      position: fixed; inset: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+      background: rgba(244,242,238,0.82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      font-family: var(--ui);
+    }
+    #onboard.hidden { display: none; }
+    .ob-card {
+      width: min(94vw, 444px);
+      background: #fff; border: 1px solid rgba(0,0,0,0.06);
+      border-radius: 24px; box-shadow: 0 30px 80px rgba(0,0,0,0.20), 0 4px 12px rgba(0,0,0,0.06);
+      padding: 32px 32px 26px; text-align: center; position: relative;
+    }
+    .ob-brand {
+      font-family: var(--display); font-weight: 700;
+      letter-spacing: 0.24em; font-size: 12px; color: rgba(0,0,0,0.5);
+      margin-bottom: 22px;
+    }
+    .ob-brand .hl { color: #ee6a2b; }
+    .ob-dots { display: flex; gap: 7px; justify-content: center; margin-bottom: 26px; }
+    .ob-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(0,0,0,0.13); transition: background .2s, width .2s; }
+    .ob-dot.on { background: #1b1b1f; width: 22px; border-radius: 4px; }
+
+    .ob-step { display: none; }
+    .ob-step.active { display: block; animation: ob-in .22s cubic-bezier(.2,.8,.2,1); }
+    @keyframes ob-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    .ob-icon {
+      width: 66px; height: 66px; border-radius: 19px; margin: 0 auto 18px;
+      display: flex; align-items: center; justify-content: center;
+      background: #f3f2ee; color: #1b1b1f;
+    }
+    .ob-icon.accent { background: #fbeee4; color: #ee6a2b; }
+    .ob-icon svg { width: 30px; height: 30px; }
+    .ob-title { font-family: var(--display); font-weight: 600; font-size: 21px; color: #1b1b1f; margin-bottom: 11px; }
+    .ob-text { font-size: 14px; line-height: 1.6; color: rgba(0,0,0,0.6); margin: 0 auto 24px; max-width: 350px; }
+    .ob-text b { color: #1b1b1f; font-weight: 600; }
+
+    .ob-actions { display: flex; gap: 10px; justify-content: center; align-items: center; }
+    .ob-btn {
+      font-family: var(--ui); font-weight: 600; font-size: 14px;
+      padding: 11px 22px; border-radius: 12px; cursor: pointer; border: 1px solid transparent;
+      transition: background .14s, transform .14s, color .14s;
+    }
+    .ob-btn.primary { background: #1b1b1f; color: #fff; }
+    .ob-btn.primary:hover { transform: translateY(-1px); }
+    .ob-btn.primary:disabled { opacity: .6; cursor: default; transform: none; }
+    .ob-btn.ghost { background: transparent; color: rgba(0,0,0,0.5); }
+    .ob-btn.ghost:hover { color: #000; }
+
+    /* denied state */
+    .ob-denied { display: none; }
+    .ob-denied.show { display: block; }
+    .ob-error {
+      display: flex; gap: 11px; align-items: flex-start; text-align: left;
+      background: #fdeceb; border: 1px solid #f6c9c5; border-radius: 12px;
+      padding: 12px 13px; margin-bottom: 18px;
+    }
+    .ob-error .chip { background: #f6d2cf; color: #b3261e; }
+    .ob-error .et { font-size: 12.5px; line-height: 1.5; color: #8a2018; }
+    .ob-error .et b { color: #6e1812; font-weight: 700; }
+
+    /* ── Mobile / phone block ── */
+    #mobile-block {
+      position: fixed; inset: 0; z-index: 40;
+      display: none; align-items: center; justify-content: center; padding: 30px;
+      background: #f4f2ee; font-family: var(--ui); text-align: center;
+    }
+    #mobile-block.show { display: flex; }
+    .mb-card { max-width: 360px; }
+    .mb-brand {
+      font-family: var(--display); font-weight: 700;
+      letter-spacing: 0.24em; font-size: 12px; color: rgba(0,0,0,0.5); margin-bottom: 28px;
+    }
+    .mb-brand .hl { color: #ee6a2b; }
+    .mb-icon {
+      width: 74px; height: 74px; border-radius: 20px; margin: 0 auto 22px;
+      display: flex; align-items: center; justify-content: center;
+      background: #fff; border: 1px solid rgba(0,0,0,0.06); box-shadow: 0 12px 30px rgba(0,0,0,0.08);
+      color: #1b1b1f;
+    }
+    .mb-icon svg { width: 34px; height: 34px; }
+    .mb-title { font-family: var(--display); font-weight: 600; font-size: 22px; color: #1b1b1f; margin-bottom: 12px; }
+    .mb-text { font-size: 14px; line-height: 1.65; color: rgba(0,0,0,0.6); }
+    .mb-text b { color: #1b1b1f; font-weight: 600; }
+    .mb-card .ob-btn { margin-top: 26px; }
+    .mb-note { margin-top: 14px; font-size: 11.5px; color: rgba(0,0,0,0.42); line-height: 1.5; }
+
+    /* ── Tutorial step (good vs bad point + erase) ── */
+    .tut-pair { display: flex; gap: 12px; }
+    .tut-tile { flex: 1; min-width: 0; }
+    .tut-img {
+      position: relative; width: 100%; aspect-ratio: 4 / 3;
+      border-radius: 13px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .tut-img img { width: 88%; height: 88%; object-fit: contain; }
+    .tut-tile.good .tut-img { background: #eef7f0; box-shadow: inset 0 0 0 1px #cfe9d6; }
+    .tut-tile.bad  .tut-img { background: #fdeeec; box-shadow: inset 0 0 0 1px #f3d2cd; }
+    .tut-badge {
+      position: absolute; top: 8px; left: 8px;
+      width: 22px; height: 22px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; color: #fff;
+    }
+    .tut-tile.good .tut-badge { background: #2e9e5b; }
+    .tut-tile.bad  .tut-badge { background: #d6453c; }
+    .tut-badge svg { width: 13px; height: 13px; }
+    .tut-cap { margin-top: 9px; text-align: left; }
+    .tut-cap b { font-size: 12px; font-weight: 700; }
+    .tut-cap span { display: block; font-size: 11px; color: rgba(0,0,0,0.5); line-height: 1.4; margin-top: 2px; }
+    .tut-tile.good .tut-cap b { color: #1f7a45; }
+    .tut-tile.bad  .tut-cap b { color: #b83a32; }
+
+    .tut-erase {
+      display: flex; align-items: center; gap: 13px; text-align: left;
+      margin-top: 20px; padding: 12px 14px; background: #f6f5f1; border-radius: 13px;
+    }
+    .tut-erase + .ob-actions { margin-top: 24px; }
+    .tut-fist {
+      flex: none; width: 56px; height: 56px; border-radius: 11px;
+      background: #fff; border: 1px solid rgba(0,0,0,0.05);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .tut-fist img { width: 86%; height: 86%; object-fit: contain; }
+    .te-txt .t { font-size: 12.5px; font-weight: 600; color: #1b1b1f; }
+    .te-txt .d { font-size: 11.5px; color: rgba(0,0,0,0.55); margin-top: 2px; }
+
+    #loading {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; background: #fff;
+      color: rgba(0,0,0,0.45); font-size: 12px; letter-spacing: 0.08em;
+      transition: opacity .36s ease;
+    }
+    #loading.fade { opacity: 0; }
+    #loading.hidden { display: none; }
+    .spinner {
+      width: 24px; height: 24px;
+      border: 2px solid rgba(0,0,0,0.08);
+      border-top-color: rgba(0,0,0,0.5);
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline></video>
+
+  <aside class="speaker speaker--l">
+    <span class="cone cone--tweeter"></span>
+    <span class="cone cone--mid"></span>
+    <span class="cone cone--woofer"></span>
+  </aside>
+
+  <div id="tv">
+    <img class="cat" src="assets/cat-hanging.png" alt="" />
+    <div id="screen">
+      <canvas id="ink"></canvas>
+      <canvas id="overlay"></canvas>
+    </div>
+    <span class="lg">LG</span>
+  </div>
+
+  <aside class="speaker speaker--r">
+    <span class="cone cone--tweeter"></span>
+    <span class="cone cone--mid"></span>
+    <span class="cone cone--woofer"></span>
+  </aside>
+
+  <canvas id="hand"></canvas>
+
+  <div id="title">
+    <a class="pill back" href="https://experiments.mohsin.io?utm_source=handdraw&utm_medium=internal&utm_campaign=handdraw&utm_content=back-pill" title="All experiments">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      experiments
+    </a>
+    <div class="pill wordmark">
+      <a class="brand" href="https://experiments.mohsin.io?utm_source=handdraw&utm_medium=internal&utm_campaign=handdraw&utm_content=wordmark"><span class="hl">H</span>and<span class="hl">D</span>raw</a>
+      <span class="x">×</span>
+      <a class="site" href="https://mohsin.io?utm_source=experiments&utm_medium=referral&utm_campaign=handdraw&utm_content=header" target="_blank" rel="noopener">mohsin<span class="io">.io</span></a>
+    </div>
+  </div>
+
+  <div id="tools">
+    <a class="tool-btn" id="btn-github" href="https://github.com/mohsin/handdraw" target="_blank" rel="noopener" title="Source code" aria-label="Source code">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 .5C5.73.5.5 5.73.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.27-.01-1.16-.02-2.1-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 2.9-.39c.98 0 1.97.13 2.9.39 2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A10.53 10.53 0 0 0 23.5 12C23.5 5.73 18.27.5 12 .5z"/>
+      </svg>
+    </a>
+    <button class="tool-btn" id="btn-how" title="How to" aria-label="How to">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+    </button>
+    <button class="tool-btn" id="btn-settings" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="howto-panel" class="panel hidden">
+    <div class="panel-head">
+      <span class="ph-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </span>
+      <h3>How to draw</h3>
+    </div>
+    <div class="panel-body">
+      <div class="section-label">Gestures</div>
+      <div class="item">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>
+        </span>
+        <div class="txt">
+          <div class="t"><span class="accent">Point</span> to draw</div>
+          <div class="d">Aim your index finger at the TV. The hollow ring shows where the pen will land.</div>
+        </div>
+      </div>
+      <div class="item">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H8.5L3.6 15.1a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L14 18"/><path d="M8.5 12.5l5 5"/></svg>
+        </span>
+        <div class="txt">
+          <div class="t"><span class="accent">Fist</span> to erase</div>
+          <div class="d">Close your hand into a fist to switch to the eraser.</div>
+        </div>
+      </div>
+      <div class="section-label">For best tracking</div>
+      <div class="item">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </span>
+        <div class="txt">
+          <div class="t">Show your palm</div>
+          <div class="d">Keep your fingers slightly apart with your palm toward the camera — it tracks far better than a tight point.</div>
+        </div>
+      </div>
+      <div class="item">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </span>
+        <div class="txt">
+          <div class="t">Stay on the screen</div>
+          <div class="d">Drawing only works over the TV; off-screen the pen lifts automatically.</div>
+        </div>
+      </div>
+      <div class="tip">
+        <span class="chip">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        </span>
+        <div class="tip-text">Lines feeling jittery? Raise <b>Smoothness</b> in Settings. If tracking drops, move your hand a little further from the camera.</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="settings-panel" class="panel hidden">
+    <div class="panel-head">
+      <span class="ph-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </span>
+      <h3>Settings</h3>
+    </div>
+    <div class="panel-body">
+      <div class="section-label">Brush</div>
+      <div class="ctrl">
+        <div class="ctrl-head">
+          <span class="lbl">
+            <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H8.5L3.6 15.1a2 2 0 0 1 0-2.8l8-8a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L14 18"/><path d="M8.5 12.5l5 5"/></svg></span>
+            Eraser size
+          </span>
+          <span class="badge" id="erase-tag">4.5%</span>
+        </div>
+        <input id="erase-range" type="range" min="20" max="90" value="45" />
+      </div>
+
+      <div class="section-label">Tracking</div>
+      <div class="ctrl">
+        <div class="ctrl-head">
+          <span class="lbl">
+            <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+            Smoothness
+          </span>
+          <span class="badge" id="smooth-tag">50%</span>
+        </div>
+        <input id="smooth-range" type="range" min="0" max="100" value="50" />
+      </div>
+
+      <div class="section-label">Audio</div>
+      <div class="audio-row">
+        <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+        <div class="meta">
+          <div class="t">Background sounds</div>
+          <div class="d">Plays a looping track</div>
+        </div>
+        <button class="sound-btn off" id="sound-btn" aria-label="Play">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="yt"></div>
+
+  <div id="status">Show your hand</div>
+
+  <div id="onboard" class="hidden">
+    <div class="ob-card">
+      <div class="ob-brand"><span class="hl">H</span>AND<span class="hl">D</span>RAW</div>
+      <div class="ob-dots">
+        <span class="ob-dot"></span><span class="ob-dot"></span><span class="ob-dot"></span><span class="ob-dot"></span><span class="ob-dot"></span>
+      </div>
+
+      <!-- 1 · What -->
+      <div class="ob-step" data-step="0">
+        <div class="ob-icon accent">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 6.2L21 10l-6.6 1.8L12 18l-2.4-6.2L3 10l6.6-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+        </div>
+        <div class="ob-title">Draw in the air</div>
+        <div class="ob-text">HandDraw is a fun little experiment — sketch on the screen using just your hand. A <b>good webcam</b> in <b>decent lighting</b> gives the best results.</div>
+        <div class="ob-actions"><button class="ob-btn primary" data-next>Get started</button></div>
+      </div>
+
+      <!-- 2 · How -->
+      <div class="ob-step" data-step="1">
+        <div class="ob-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+        </div>
+        <div class="ob-title">How it works</div>
+        <div class="ob-text">Your camera feed is read by <b>Google MediaPipe</b> hand-tracking and rendered with <b>Three.js</b> &amp; WebGL — live, right inside your browser.</div>
+        <div class="ob-actions"><button class="ob-btn ghost" data-back>Back</button><button class="ob-btn primary" data-next>Next</button></div>
+      </div>
+
+      <!-- 3 · Privacy -->
+      <div class="ob-step" data-step="2">
+        <div class="ob-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+        </div>
+        <div class="ob-title">Private by design</div>
+        <div class="ob-text">It all runs on your device. Once the assets are loaded it needs <b>no internet</b>, and your <b>camera stream never leaves your computer</b> — nothing is recorded or uploaded.</div>
+        <div class="ob-actions"><button class="ob-btn ghost" data-back>Back</button><button class="ob-btn primary" data-next>Next</button></div>
+      </div>
+
+      <!-- 4 · Tutorial -->
+      <div class="ob-step" data-step="3">
+        <div class="ob-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7 17 2.5-6.5L19 11z"/></svg>
+        </div>
+        <div class="ob-title">Master the gestures</div>
+        <div class="ob-text" style="margin-bottom:18px">Point at the screen to draw — keep your hand facing the camera so it tracks well.</div>
+        <div class="tut-pair">
+          <div class="tut-tile good">
+            <div class="tut-img">
+              <span class="tut-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+              <img src="assets/point-good.png" alt="Good pointing pose" />
+            </div>
+            <div class="tut-cap"><b>Do</b><span>Finger up, hand facing the camera</span></div>
+          </div>
+          <div class="tut-tile bad">
+            <div class="tut-img">
+              <span class="tut-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
+              <img src="assets/point-bad.png" alt="Bad pointing pose" />
+            </div>
+            <div class="tut-cap"><b>Don't</b><span>Side-on — the camera can't see it</span></div>
+          </div>
+        </div>
+        <div class="tut-erase">
+          <span class="tut-fist"><img src="assets/fist.png" alt="Fist" /></span>
+          <div class="te-txt">
+            <div class="t">Make a fist to erase</div>
+            <div class="d">Close your hand to erase; open it to draw again.</div>
+          </div>
+        </div>
+        <div class="ob-actions"><button class="ob-btn ghost" data-back>Back</button><button class="ob-btn primary" data-next>Next</button></div>
+      </div>
+
+      <!-- 5 · Camera permission -->
+      <div class="ob-step" data-step="4">
+        <div class="ob-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </div>
+        <div class="ob-title">Enable your camera</div>
+        <div class="ob-text">HandDraw needs camera access to see your hand. Your browser will ask for permission — you can revoke it anytime.</div>
+
+        <div class="ob-denied" id="ob-denied">
+          <div class="ob-error">
+            <span class="chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+            <div class="et"><b>Camera access is blocked.</b> Click the camera or lock icon in your browser's address bar, allow camera for this site, then try again.</div>
+          </div>
+        </div>
+
+        <div class="ob-actions">
+          <button class="ob-btn ghost" data-back>Back</button>
+          <button class="ob-btn primary" id="ob-enable">Enable camera</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="mobile-block">
+    <div class="mb-card">
+      <div class="mb-brand"><span class="hl">H</span>AND<span class="hl">D</span>RAW</div>
+      <div class="mb-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      </div>
+      <div class="mb-title">Open on a computer</div>
+      <div class="mb-text">HandDraw needs a webcam and a free hand to draw, so it's built for <b>laptops &amp; desktops</b>. Open this page on a computer for the best experience.</div>
+      <button class="ob-btn primary" id="mb-try">I want to try it anyway</button>
+      <div class="mb-note">Tip: prop your phone up in landscape so a hand stays free.</div>
+    </div>
+  </div>
+
+  <div id="loading"><div class="spinner"></div><span>Loading hand model…</span></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    // ─── DOM ──────────────────────────────────────────────────────────────
+    const video     = document.getElementById('video');
+    const screenEl  = document.getElementById('screen');
+    const inkCv      = document.getElementById('ink');
+    const overlayCv  = document.getElementById('overlay');
+    const ink        = inkCv.getContext('2d');
+    const overlay    = overlayCv.getContext('2d');
+    const handCv     = document.getElementById('hand');
+    const statusEl   = document.getElementById('status');
+    const loadingEl  = document.getElementById('loading');
+
+    // ─── 2D drawing canvases (DPR-aware, ink survives resize) ─────────────
+    let DPR = Math.min(devicePixelRatio || 1, 2);
+
+    function resizeInk() {
+      const r = screenEl.getBoundingClientRect();
+      const w = Math.round(r.width * DPR), h = Math.round(r.height * DPR);
+      const snap = document.createElement('canvas');
+      snap.width = inkCv.width; snap.height = inkCv.height;
+      if (inkCv.width && inkCv.height) snap.getContext('2d').drawImage(inkCv, 0, 0);
+      inkCv.width = overlayCv.width = w;
+      inkCv.height = overlayCv.height = h;
+      if (snap.width && snap.height) ink.drawImage(snap, 0, 0, w, h);
+      ink.lineCap = ink.lineJoin = 'round';
+    }
+
+    const PEN_W   = () => 0.006 * inkCv.width;
+    let   eraserScale = 0.045;                         // tuned by the Settings slider
+    const ERASE_R = () => eraserScale * inkCv.width;
+
+    // ─── three.js (transparent, full-viewport hand) ───────────────────────
+    const renderer = new THREE.WebGLRenderer({ canvas: handCv, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setClearColor(0x000000, 0);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.001, 100);
+    camera.position.set(0, 0, 0.6);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(2, 3, 4); scene.add(key);
+    const rim = new THREE.DirectionalLight(0xaaccff, 0.5); rim.position.set(-3, 1, -2); scene.add(rim);
+
+    let HAND_W = 1, HAND_H = 1;
+    const Z_SCALE = 0.7;
+
+    function resize() {
+      renderer.setSize(innerWidth, innerHeight);
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      HAND_H = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * camera.position.z;
+      HAND_W = HAND_H * camera.aspect;
+      resizeInk();
+    }
+    resize();
+    addEventListener('resize', resize);
+
+    function lmToWorld(lm) {
+      return new THREE.Vector3(
+        (0.5 - lm.x) * HAND_W,
+        -(lm.y - 0.5) * HAND_H,
+        -lm.z * HAND_W * Z_SCALE,
+      );
+    }
+
+    // ─── Rigged hand definition ───────────────────────────────────────────
+    const HAND_OPACITY = 0.5;  // half-transparent so you see what's behind
+
+    const SX = -1, SY = -1, SZ = -1;
+    const PALM = ['wrist',
+      'index-finger-metacarpal', 'middle-finger-metacarpal',
+      'ring-finger-metacarpal',  'pinky-finger-metacarpal'];
+
+    function palmBasis(wrist, indexKnuckle, pinkyKnuckle) {
+      const F = new THREE.Vector3().addVectors(indexKnuckle, pinkyKnuckle).multiplyScalar(0.5).sub(wrist).normalize();
+      const S = new THREE.Vector3().subVectors(indexKnuckle, pinkyKnuckle).normalize();
+      const N = new THREE.Vector3().crossVectors(F, S).normalize();
+      S.crossVectors(N, F).normalize();
+      return new THREE.Matrix4().makeBasis(S, N, F);
+    }
+
+    const CHAINS = [
+      ['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip'],
+      ['wrist','index-finger-metacarpal','index-finger-phalanx-proximal','index-finger-phalanx-intermediate','index-finger-phalanx-distal','index-finger-tip'],
+      ['wrist','middle-finger-metacarpal','middle-finger-phalanx-proximal','middle-finger-phalanx-intermediate','middle-finger-phalanx-distal','middle-finger-tip'],
+      ['wrist','ring-finger-metacarpal','ring-finger-phalanx-proximal','ring-finger-phalanx-intermediate','ring-finger-phalanx-distal','ring-finger-tip'],
+      ['wrist','pinky-finger-metacarpal','pinky-finger-phalanx-proximal','pinky-finger-phalanx-intermediate','pinky-finger-phalanx-distal','pinky-finger-tip'],
+    ];
+
+    const MAP = {
+      'wrist': { lm: 0 },
+      'thumb-metacarpal': { lm: 1 }, 'thumb-phalanx-proximal': { lm: 2 },
+      'thumb-phalanx-distal': { lm: 3 }, 'thumb-tip': { lm: 4 },
+      'index-finger-metacarpal': { synth: [0, 5, 0.45] },
+      'index-finger-phalanx-proximal': { lm: 5 }, 'index-finger-phalanx-intermediate': { lm: 6 },
+      'index-finger-phalanx-distal': { lm: 7 }, 'index-finger-tip': { lm: 8 },
+      'middle-finger-metacarpal': { synth: [0, 9, 0.45] },
+      'middle-finger-phalanx-proximal': { lm: 9 }, 'middle-finger-phalanx-intermediate': { lm: 10 },
+      'middle-finger-phalanx-distal': { lm: 11 }, 'middle-finger-tip': { lm: 12 },
+      'ring-finger-metacarpal': { synth: [0, 13, 0.45] },
+      'ring-finger-phalanx-proximal': { lm: 13 }, 'ring-finger-phalanx-intermediate': { lm: 14 },
+      'ring-finger-phalanx-distal': { lm: 15 }, 'ring-finger-tip': { lm: 16 },
+      'pinky-finger-metacarpal': { synth: [0, 17, 0.45] },
+      'pinky-finger-phalanx-proximal': { lm: 17 }, 'pinky-finger-phalanx-intermediate': { lm: 18 },
+      'pinky-finger-phalanx-distal': { lm: 19 }, 'pinky-finger-tip': { lm: 20 },
+    };
+
+    function makePuppet(gltfScene) {
+      const group = new THREE.Group();
+      group.add(gltfScene);
+      scene.add(group);
+      gltfScene.updateMatrixWorld(true);
+
+      let armature = null;
+      gltfScene.traverse(o => { if (o.isObject3D && o.name === 'Armature') armature = o; });
+      if (armature) group.quaternion.copy(armature.getWorldQuaternion(new THREE.Quaternion()).invert());
+
+      const bones = {};
+      gltfScene.traverse(o => {
+        if (o.isBone) bones[o.name] = o;
+        if (o.isSkinnedMesh) {
+          o.frustumCulled = false;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach(m => {
+            m.color = new THREE.Color(0xe2b48c);
+            if ('roughness' in m) m.roughness = 0.75;
+            if ('metalness' in m) m.metalness = 0.0;
+            m.transparent = true;
+            m.opacity = HAND_OPACITY;
+            m.depthWrite = false;   // cleaner blending for a translucent mesh
+          });
+        }
+      });
+
+      const bindPos = {}, bindQuat = {};
+      for (const n in bones) { bindPos[n] = bones[n].position.clone(); bindQuat[n] = bones[n].quaternion.clone(); }
+      const bindRef = bindPos['wrist'].distanceTo(bindPos['middle-finger-phalanx-proximal']) || 1;
+
+      const mBindInv = palmBasis(bindPos['wrist'], bindPos['index-finger-phalanx-proximal'], bindPos['pinky-finger-phalanx-proximal']).invert();
+      const palmOffset = {};
+      PALM.forEach(n => { palmOffset[n] = bindPos[n].clone().sub(bindPos['wrist']); });
+
+      const _bind = new THREE.Vector3(), _cur = new THREE.Vector3(), _R = new THREE.Quaternion();
+      const _Rp = new THREE.Matrix4(), _qPalm = new THREE.Quaternion();
+
+      function update(world, screen) {
+        const P = world.map(w => new THREE.Vector3(SX * w.x, SY * w.y, SZ * w.z));
+        const liveRef = P[0].distanceTo(P[9]) || 1;
+        const s = bindRef / liveRef;
+        const L = P.map(p => p.clone().sub(P[0]).multiplyScalar(s));
+
+        const target = {};
+        for (const name in MAP) {
+          const m = MAP[name];
+          target[name] = m.lm !== undefined ? L[m.lm].clone()
+            : L[m.synth[0]].clone().lerp(L[m.synth[1]], m.synth[2]);
+        }
+
+        const mLive = palmBasis(L[0], L[5], L[17]);
+        _Rp.multiplyMatrices(mLive, mBindInv);
+        _qPalm.setFromRotationMatrix(_Rp);
+        PALM.forEach(name => {
+          const bone = bones[name]; if (!bone) return;
+          bone.position.copy(palmOffset[name].clone().applyMatrix4(_Rp));
+          bone.quaternion.copy(_qPalm.clone().multiply(bindQuat[name]));
+        });
+
+        CHAINS.forEach(chain => {
+          for (let i = 1; i < chain.length - 1; i++) {
+            const a = chain[i], b = chain[i + 1];
+            if (PALM.includes(a)) continue;
+            const bone = bones[a]; if (!bone) continue;
+            _bind.subVectors(bindPos[b], bindPos[a]).normalize();
+            _cur.subVectors(target[b], target[a]).normalize();
+            _R.setFromUnitVectors(_bind, _cur);
+            bone.quaternion.copy(_R.multiply(bindQuat[a]));
+            bone.position.copy(target[a]);
+            if (i === chain.length - 2) {
+              const tip = bones[b];
+              if (tip) { tip.position.copy(target[b]); tip.quaternion.copy(bone.quaternion); }
+            }
+          }
+        });
+
+        const wristW = lmToWorld(screen[0]);
+        const spanW  = lmToWorld(screen[0]).distanceTo(lmToWorld(screen[9])) || bindRef;
+        group.position.copy(wristW);
+        group.scale.setScalar(spanW / bindRef);
+        group.visible = true;
+      }
+
+      function hide() { group.visible = false; }
+      function setOpacity(a) {
+        gltfScene.traverse(o => {
+          if (o.isSkinnedMesh) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            mats.forEach(m => { m.opacity = a * HAND_OPACITY; });
+          }
+        });
+      }
+      group.visible = false;
+      return { update, hide, setOpacity };
+    }
+
+    // ─── Load both rigged hands ───────────────────────────────────────────
+    const BASE = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets/dist/profiles/generic-hand';
+    const loader = new GLTFLoader();
+    const load = url => new Promise((res, rej) => loader.load(url, g => res(g.scene), undefined, rej));
+
+    let puppets = null, modelsReady = false;
+    Promise.all([load(`${BASE}/left.glb`), load(`${BASE}/right.glb`)])
+      .then(([leftScene, rightScene]) => {
+        // Palm faces AWAY from the viewer (you point into the screen): use the
+        // same-chirality mesh per detected hand. Flip these two if it reverses.
+        puppets = { Left: makePuppet(leftScene), Right: makePuppet(rightScene) };
+        modelsReady = true;
+        maybeStart();              // start only once the user has granted the camera
+      })
+      .catch(e => { loadingEl.innerHTML = `<span style="color:#cc2200">Model load error: ${e.message}</span>`; });
+
+    (function animate() { requestAnimationFrame(animate); renderer.render(scene, camera); })();
+
+    // ─── Gestures ─────────────────────────────────────────────────────────
+    function d2(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+    function extended(lm, tip, pip) { return d2(lm[tip], lm[0]) > d2(lm[pip], lm[0]); }
+    const isPointing = lm => extended(lm,8,6) && !extended(lm,12,10) && !extended(lm,16,14) && !extended(lm,20,18);
+    const isFist     = lm => !extended(lm,8,6) && !extended(lm,12,10) && !extended(lm,16,14) && !extended(lm,20,18);
+    function handCenter(lm) {
+      let x=0,y=0; for (const i of [0,5,9,13,17]) { x+=lm[i].x; y+=lm[i].y; } return { x:x/5, y:y/5 };
+    }
+
+    // normalized (mirrored) → viewport px
+    const toViewport = p => ({ x: (1 - p.x) * innerWidth, y: p.y * innerHeight });
+
+    // ─── Drawing (gated to the TV screen) ─────────────────────────────────
+    let last = null, mode = 'idle';
+
+    function draw(lm) {
+      const pointing = isPointing(lm), fist = isFist(lm);
+      const gesture  = pointing ? 'draw' : fist ? 'erase' : 'idle';
+      const vp = toViewport(gesture === 'erase' ? handCenter(lm) : lm[8]);
+
+      const rect = screenEl.getBoundingClientRect();
+      const inside = vp.x >= rect.left && vp.x <= rect.right && vp.y >= rect.top && vp.y <= rect.bottom;
+      const eff = inside ? gesture : 'idle';
+      if (eff !== mode) { last = null; mode = eff; }
+
+      overlay.clearRect(0, 0, overlayCv.width, overlayCv.height);
+
+      if (!inside || eff === 'idle') {
+        last = null;
+        if (inside) {
+          // hovering — show a hollow ring where the pen would start
+          const pt = {
+            x: (vp.x - rect.left) / rect.width  * inkCv.width,
+            y: (vp.y - rect.top)  / rect.height * inkCv.height,
+          };
+          overlay.beginPath();
+          overlay.arc(pt.x, pt.y, Math.max(PEN_W() * 1.6, 8 * DPR), 0, Math.PI * 2);
+          overlay.strokeStyle = 'rgba(255,255,255,0.7)';
+          overlay.lineWidth = 1.5 * DPR;
+          overlay.stroke();
+          statusEl.textContent = 'Point to draw · fist to erase';
+        } else {
+          statusEl.textContent = 'Move onto the TV';
+        }
+        return;
+      }
+
+      const pt = {
+        x: (vp.x - rect.left) / rect.width  * inkCv.width,
+        y: (vp.y - rect.top)  / rect.height * inkCv.height,
+      };
+
+      if (eff === 'draw') {
+        ink.globalCompositeOperation = 'source-over';
+        ink.strokeStyle = '#ffffff';
+        ink.lineWidth = PEN_W();
+        if (last) { ink.beginPath(); ink.moveTo(last.x, last.y); ink.lineTo(pt.x, pt.y); ink.stroke(); }
+        last = { ...pt };
+        overlay.beginPath(); overlay.arc(pt.x, pt.y, PEN_W(), 0, Math.PI*2);
+        overlay.fillStyle = '#fff'; overlay.fill();
+        statusEl.textContent = 'Drawing';
+      } else { // erase
+        ink.globalCompositeOperation = 'destination-out';
+        ink.lineWidth = ERASE_R() * 2;
+        if (last) { ink.beginPath(); ink.moveTo(last.x, last.y); ink.lineTo(pt.x, pt.y); ink.stroke(); }
+        ink.beginPath(); ink.arc(pt.x, pt.y, ERASE_R(), 0, Math.PI*2); ink.fill();
+        ink.globalCompositeOperation = 'source-over';
+        last = { ...pt };
+        overlay.beginPath(); overlay.arc(pt.x, pt.y, ERASE_R(), 0, Math.PI*2);
+        overlay.strokeStyle = 'rgba(255,80,80,0.9)'; overlay.lineWidth = 2*DPR; overlay.stroke();
+        statusEl.textContent = 'Erasing';
+      }
+    }
+
+    // ─── EMA + grace, drives both the 3D hand and the pen ─────────────────
+    let EMA_A = 0.5; const GRACE = 8;
+    const states = { Left: { smW:null, smS:null, grace:0 }, Right: { smW:null, smS:null, grace:0 } };
+
+    // smoothness slider — higher % = smoother (lower alpha) but laggier
+    const smoothRange = document.getElementById('smooth-range');
+    const smoothTag   = document.getElementById('smooth-tag');
+    function applySmooth(v) { EMA_A = Math.max(0.08, 1 - (v / 100) * 0.92); smoothTag.textContent = `${v}%`; }
+    applySmooth(+smoothRange.value);
+    smoothRange.addEventListener('input', () => applySmooth(+smoothRange.value));
+
+    // eraser size slider — value maps to fraction of screen width
+    const eraseRange = document.getElementById('erase-range');
+    const eraseTag   = document.getElementById('erase-tag');
+    function applyErase(v) { eraserScale = v / 1000; eraseTag.textContent = (v / 10).toFixed(1) + '%'; }
+    applyErase(+eraseRange.value);
+    eraseRange.addEventListener('input', () => applyErase(+eraseRange.value));
+
+    // ── Settings / How-to dropdown panels ────────────────────────────────
+    const btnHow = document.getElementById('btn-how');
+    const btnSet = document.getElementById('btn-settings');
+    const howPanel = document.getElementById('howto-panel');
+    const setPanel = document.getElementById('settings-panel');
+
+    function closePanels() {
+      howPanel.classList.add('hidden'); setPanel.classList.add('hidden');
+      btnHow.classList.remove('active'); btnSet.classList.remove('active');
+    }
+    function toggle(panel, btn) {
+      const willOpen = panel.classList.contains('hidden');
+      closePanels();
+      if (willOpen) { panel.classList.remove('hidden'); btn.classList.add('active'); }
+    }
+    btnHow.addEventListener('click', e => { e.stopPropagation(); toggle(howPanel, btnHow); });
+    btnSet.addEventListener('click', e => { e.stopPropagation(); toggle(setPanel, btnSet); });
+    howPanel.addEventListener('click', e => e.stopPropagation());
+    setPanel.addEventListener('click', e => e.stopPropagation());
+    document.addEventListener('click', e => {
+      if (!e.target.closest('#tools, #howto-panel, #settings-panel')) closePanels();
+    });
+
+    // ── Background sounds (hidden YouTube player) ─────────────────────────
+    const soundBtn = document.getElementById('sound-btn');
+    const PLAY  = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+    const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+
+    let ytPlayer = null, ytReady = false, wantPlay = false;
+
+    function setSoundIcon(playing) {
+      soundBtn.innerHTML = playing ? PAUSE : PLAY;
+      soundBtn.classList.toggle('off', !playing);
+      soundBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    }
+
+    window.onYouTubeIframeAPIReady = () => {
+      ytPlayer = new YT.Player('yt', {
+        width: '2', height: '2',
+        videoId: 'dQw4w9WgXcQ',
+        playerVars: { autoplay: 0, controls: 0, disablekb: 1, modestbranding: 1, playsinline: 1, loop: 1, playlist: 'dQw4w9WgXcQ' },
+        events: {
+          onReady: () => { ytReady = true; if (wantPlay) ytPlayer.playVideo(); },
+          onStateChange: e => {
+            if (e.data === YT.PlayerState.PLAYING) setSoundIcon(true);
+            else if (e.data === YT.PlayerState.PAUSED || e.data === YT.PlayerState.ENDED) setSoundIcon(false);
+          },
+        },
+      });
+    };
+    { const tag = document.createElement('script'); tag.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(tag); }
+
+    soundBtn.addEventListener('click', () => {
+      const next = soundBtn.classList.contains('off');  // true = should start playing
+      setSoundIcon(next);                               // immediate feedback
+      if (!ytReady) { wantPlay = next; return; }
+      if (next) ytPlayer.playVideo(); else ytPlayer.pauseVideo();
+    });
+
+    function ema(curr, prev) {
+      if (!prev) return curr.map(p => ({ ...p }));
+      return curr.map((p, i) => ({
+        x: EMA_A*p.x + (1-EMA_A)*prev[i].x,
+        y: EMA_A*p.y + (1-EMA_A)*prev[i].y,
+        z: EMA_A*p.z + (1-EMA_A)*prev[i].z,
+      }));
+    }
+
+    function onResults(results) {
+      if (!puppets) return;
+      // first frame through the pipeline → tracking is truly live, drop the loader
+      if (cameraStarted && !firstResultSeen) { firstResultSeen = true; hideLoading(); }
+      const world  = results.multiHandWorldLandmarks ?? [];
+      const screen = results.multiHandLandmarks ?? [];
+      const handed = results.multiHandedness ?? [];
+
+      const slot = { Left: null, Right: null };
+      world.forEach((wl, i) => {
+        const label = handed[i]?.label ?? 'Left';
+        if (!slot[label]) slot[label] = { world: wl, screen: screen[i] };
+      });
+
+      let activeScreen = null;
+      for (const label of ['Left', 'Right']) {
+        const pup = puppets[label], st = states[label], hit = slot[label];
+        if (hit && hit.screen) {
+          st.grace = GRACE;
+          st.smW = ema(hit.world,  st.smW);
+          st.smS = ema(hit.screen, st.smS);
+          pup.setOpacity(1);
+          pup.update(st.smW, st.smS);
+          activeScreen = st.smS;
+        } else if (st.grace > 0 && st.smW && st.smS) {
+          st.grace--;
+          pup.setOpacity(st.grace / GRACE);
+          pup.update(st.smW, st.smS);
+          if (st.grace === 0) { pup.hide(); st.smW = st.smS = null; }
+        } else {
+          pup.hide();
+        }
+      }
+
+      if (activeScreen) {
+        draw(activeScreen);
+      } else {
+        last = null; mode = 'idle';
+        overlay.clearRect(0, 0, overlayCv.width, overlayCv.height);
+        statusEl.textContent = 'Show your hand';
+      }
+    }
+
+    // ─── MediaPipe setup ──────────────────────────────────────────────────
+    const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+    hands.onResults(onResults);
+
+    // Warm MediaPipe up immediately (downloads + compiles its WASM/model) while
+    // the user is reading the onboarding, so the hand appears almost instantly
+    // once they allow the camera instead of stalling on the first frame.
+    let mpReady = false;
+    (hands.initialize ? hands.initialize() : Promise.resolve())
+      .then(() => { mpReady = true; maybeStart(); })
+      .catch(() => { mpReady = true; maybeStart(); });   // fall back to lazy load on first send
+
+    // ─── Start coordination: camera begins only after models are ready AND
+    //     the user has granted permission via onboarding ───────────────────
+    let cameraWanted = false, cameraStarted = false, firstResultSeen = false;
+
+    const loadingMsg = loadingEl.querySelector('span');
+    function setLoading(t) { if (loadingMsg) loadingMsg.textContent = t; }
+    function showLoading() { loadingEl.classList.remove('hidden', 'fade'); }
+    function hideLoading() {
+      loadingEl.classList.add('fade');
+      setTimeout(() => loadingEl.classList.add('hidden'), 360);
+    }
+
+    function maybeStart() {
+      if (!cameraWanted) return;
+      // Keep a clear loader up the whole time so the wait never looks broken:
+      // "warming up" while assets finish, then "starting camera", until the
+      // first tracking result actually arrives (hidden in onResults).
+      if (!modelsReady || !mpReady) {
+        setLoading('Warming up hand tracking…');
+        showLoading();
+        return;
+      }
+      if (cameraStarted) return;
+      cameraStarted = true;
+      setLoading('Starting camera…');
+      showLoading();
+      new Camera(video, {
+        onFrame: async () => await hands.send({ image: video }),
+        width: 1280, height: 720,
+      }).start().catch(e => { setLoading(`Camera error: ${e.message}`); });
+    }
+
+    // ─── Onboarding ───────────────────────────────────────────────────────
+    const onboard  = document.getElementById('onboard');
+    const obSteps  = [...onboard.querySelectorAll('.ob-step')];
+    const obDots   = [...onboard.querySelectorAll('.ob-dot')];
+    const obDenied = document.getElementById('ob-denied');
+    const obEnable = document.getElementById('ob-enable');
+    let obCur = 0;
+
+    function obShow(i) {
+      obCur = Math.max(0, Math.min(obSteps.length - 1, i));
+      obSteps.forEach((s, idx) => s.classList.toggle('active', idx === obCur));
+      obDots.forEach((d, idx) => d.classList.toggle('on', idx === obCur));
+    }
+    onboard.querySelectorAll('[data-next]').forEach(b => b.addEventListener('click', () => obShow(obCur + 1)));
+    onboard.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => obShow(obCur - 1)));
+
+    async function requestCamera() {
+      obEnable.disabled = true;
+      obEnable.textContent = 'Requesting…';
+      try {
+        // Probe for permission; release immediately — MediaPipe's Camera reopens it.
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
+        stream.getTracks().forEach(t => t.stop());
+        localStorage.setItem('handdraw_onboarded', '1');
+        obDenied.classList.remove('show');
+        onboard.classList.add('hidden');          // → reveal the canvas
+        cameraWanted = true;
+        maybeStart();
+      } catch (e) {
+        obEnable.disabled = false;
+        obEnable.textContent = 'Try again';
+        obDenied.classList.add('show');
+        if (e && e.name === 'NotFoundError') {
+          obDenied.querySelector('.et').innerHTML = '<b>No camera found.</b> Connect a webcam, then try again.';
+        }
+      }
+    }
+    obEnable.addEventListener('click', requestCamera);
+
+    // Phones aren't supported (you need one hand free to draw + a front camera
+    // with a usable field of view), so block them outright.
+    function isPhoneDevice() {
+      const ua = navigator.userAgent || '';
+      const phoneUA = /iPhone|iPod|Windows Phone/i.test(ua)
+        || (/Android/i.test(ua) && /Mobile/i.test(ua))
+        || /\bMobi\b/i.test(ua);
+      const smallTouch = navigator.maxTouchPoints > 1
+        && Math.min(screen.width, screen.height) < 500;
+      return phoneUA || smallTouch;
+    }
+
+    // Begin the real experience: if the camera is already granted, go straight
+    // to the canvas; otherwise (re)show onboarding so the permission dialog appears.
+    async function beginExperience() {
+      let state = 'prompt';
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          state = (await navigator.permissions.query({ name: 'camera' })).state;
+        }
+      } catch (_) { /* Permissions API unsupported (e.g. Safari) → treat as prompt */ }
+
+      if (state === 'granted') {
+        cameraWanted = true;
+        maybeStart();
+      } else {
+        // returning visitors who've seen the intro jump straight to the camera step (last)
+        onboard.classList.remove('hidden');
+        obShow(localStorage.getItem('handdraw_onboarded') ? obSteps.length - 1 : 0);
+      }
+    }
+
+    // Phones see a "best on desktop" screen, but can opt in via "try it anyway".
+    const mobileBlock = document.getElementById('mobile-block');
+    document.getElementById('mb-try').addEventListener('click', () => {
+      mobileBlock.classList.remove('show');
+      beginExperience();
+    });
+
+    (function init() {
+      if (isPhoneDevice()) {
+        mobileBlock.classList.add('show');
+        loadingEl.classList.add('hidden');
+        return;                       // wait for "try it anyway" before starting
+      }
+      beginExperience();
+    })();
+  </script>
+</body>
+</html>
