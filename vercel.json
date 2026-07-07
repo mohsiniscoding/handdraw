@@ -1,6 +1,0 @@
-{
-  "rewrites": [
-    { "source": "/io/p.js", "destination": "https://plausible.io/js/script.js" },
-    { "source": "/io/e", "destination": "https://plausible.io/api/event" }
-  ]
-}
