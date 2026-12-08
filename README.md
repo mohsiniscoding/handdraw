@@ -43,3 +43,7 @@ Then open `http://localhost:3000` (or `:8000`) in your browser and allow camera 
 - Keep your palm toward the camera with fingers slightly apart — it tracks far better than a tight, side-on point.
 - Lines feeling jittery? Raise **Smoothness** in Settings.
 - Built for laptops and desktops — it needs a webcam and a free hand.
+
+## License
+
+[MIT](LICENSE)
